@@ -1,0 +1,202 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Auth (NextAuth adapter tables) ───────────────────────────────────────────
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ─── Core Domain ──────────────────────────────────────────────────────────────
+
+model User {
+  id               String    @id @default(cuid())
+  email            String    @unique
+  name             String?
+  emailVerified    DateTime?
+  image            String?
+  stripeCustomerId String?   @unique
+  isPro            Boolean   @default(false)
+  proExpiresAt     DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  accounts Account[]
+  sessions Session[]
+  profiles Profile[]
+  plans    Plan[]
+}
+
+model Profile {
+  id               String   @id @default(cuid())
+  userId           String?
+  residenceCountry String   // ISO 3166-1 alpha-2 e.g. "ES"
+  workType         WorkType
+  incomeBand       IncomeBand
+  durationDays     Int      // 30 | 60 | 90
+  createdAt        DateTime @default(now())
+
+  user  User?  @relation(fields: [userId], references: [id], onDelete: SetNull)
+  plans Plan[]
+
+  @@index([userId])
+}
+
+model Destination {
+  id          String   @id @default(cuid())
+  countryCode String   @unique // ISO 3166-1 alpha-2
+  countryName String
+  region      String   // e.g. "Europe", "Southeast Asia", "Latin America"
+  tags        String[] // e.g. ["beach", "digital-nomad-visa", "low-cost"]
+  baseRisk    RiskLevel
+  emoji       String   @default("🌍")
+  description String?  @db.Text
+
+  legalRules     LegalRule[]
+  costModel      CostModel?
+  checklistItems ChecklistItem[]
+  plans          Plan[]
+}
+
+model LegalRule {
+  id                   String      @id @default(cuid())
+  destinationId        String
+  residenceCountryCode String      // ISO 3166-1 alpha-2
+  durationMaxDays      Int
+  workAllowed          WorkAllowed
+  visaType             VisaType
+  notes                String      @db.Text
+  riskOverride         RiskLevel?
+
+  destination Destination @relation(fields: [destinationId], references: [id], onDelete: Cascade)
+
+  @@unique([destinationId, residenceCountryCode])
+  @@index([destinationId])
+  @@index([residenceCountryCode])
+}
+
+model CostModel {
+  id               String   @id @default(cuid())
+  destinationId    String   @unique
+  housingMedian    Float    // monthly EUR
+  coworkingInternet Float   // monthly EUR
+  insurance        Float    // monthly EUR
+  dailyLife        Float    // monthly EUR (food, transport, misc)
+  currency         String   @default("EUR")
+  updatedAt        DateTime @updatedAt
+
+  destination Destination @relation(fields: [destinationId], references: [id], onDelete: Cascade)
+
+  @@index([destinationId])
+}
+
+model ChecklistItem {
+  id            String         @id @default(cuid())
+  destinationId String
+  phase         ChecklistPhase
+  title         String
+  description   String?        @db.Text
+  order         Int
+
+  destination Destination @relation(fields: [destinationId], references: [id], onDelete: Cascade)
+
+  @@index([destinationId])
+}
+
+model Plan {
+  id               String   @id @default(cuid())
+  userId           String
+  profileId        String?
+  profileSnapshot  Json     // snapshot of profile at time of saving
+  destinationId    String
+  createdAt        DateTime @default(now())
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  profile     Profile?    @relation(fields: [profileId], references: [id], onDelete: SetNull)
+  destination Destination @relation(fields: [destinationId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([destinationId])
+}
+
+// ─── Enums ────────────────────────────────────────────────────────────────────
+
+enum WorkType {
+  EMPLOYED
+  FREELANCE
+}
+
+enum IncomeBand {
+  UNDER_2000   // <2000
+  FROM_2000    // 2000-3500
+  FROM_3500    // 3500-6000
+  ABOVE_6000   // >6000
+}
+
+enum RiskLevel {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum WorkAllowed {
+  YES
+  NO
+  CONDITIONAL
+}
+
+enum VisaType {
+  NONE
+  TOURIST
+  DNV
+  OTHER
+}
+
+enum ChecklistPhase {
+  BEFORE
+  ARRIVAL
+  AVOID
+}
